@@ -1,234 +1,66 @@
-# Quick Start Guide - Ubuntu VM Creation
+# Quick start
 
-## Prerequisites
-
-Make sure you have the required tools installed:
-```bash
-sudo apt install libvirt-clients qemu-utils xorriso cloud-image-utils
-```
-
-## Basic Usage
-
-### 1. Create VM with Ubuntu Cloud Image (Recommended - Fully Unattended)
-
-This is the fastest and most reliable method. It downloads Ubuntu Cloud Image and sets it up automatically:
+## Managed EFI Shell
 
 ```bash
-cd /home/dmitriy/src/vm-console
-pwsh ./create-ubuntu-vm.ps1 -UseCloudImage -DownloadIso -AutoStart
+pwsh -File ./create-efi-shell-vm.ps1 -VmName efi-playground
+virsh -c qemu:///session start efi-playground --console
 ```
 
-**What this does:**
-- Downloads Ubuntu Server 24.04 Cloud Image (~600MB)
-- Creates VM with cloud-init configuration
-- Automatically starts the VM
-- Sets up WSL2-friendly NAT network
-- Default user: `ubuntu` / password: `ubuntu`
-
-### 2. Create VM with Custom Name and Configuration
+Disconnect with Ctrl+]. Stop the VM with
+`virsh -c qemu:///session destroy efi-playground`. EFI shell media is a real FAT image populated with `mtools`
+without sudo or loop mounts. Firmware is selected by libvirt. The default
+Ubuntu package is `efi-shell-x64`; use `-EfiShellPath` for another shell.
 
 ```bash
-pwsh ./create-ubuntu-vm.ps1 \
-  -VmName my-ubuntu-vm \
-  -UseCloudImage \
-  -DownloadIso \
-  -AutoStart \
-  -Memory 4G \
-  -CpuCount 4 \
-  -DiskSize 40G \
-  -CloudInitUser admin \
-  -CloudInitPassword mypassword
+pwsh -File ./delete-efi-shell-vm.ps1 -VmName efi-playground
 ```
 
-### 3. Create VM and Monitor Cloud-init Completion
+Deletion and `-Force` replacement require confirmation and an ownership marker
+whose UUID matches the libvirt domain. `-KeepStorage` retains storage. Existing
+VMs from older scripts are not automatically adopted or deleted.
+
+## Ubuntu 26.04 cloud image
+
+Create an SSH key first if necessary (`ssh-keygen -t ed25519`), then:
 
 ```bash
-pwsh ./create-ubuntu-vm.ps1 \
-  -UseCloudImage \
-  -DownloadIso \
-  -AutoStart \
-  -MonitorBoot \
-  -BootTimeout 120 \
-  -CloudInitTimeout 600
+pwsh -File ./create-ubuntu-vm.ps1 -DownloadIso -AutoStart -MonitorBoot
 ```
 
-**What this does:**
-- Creates and starts VM
-- Monitors boot progress
-- Waits for cloud-init to complete
-- Shows success/failure status
+`-DownloadIso` retains its historical name but downloads the cloud image by
+default. Downloads are checked against Canonical's signed SHA256SUMS using the
+installed Ubuntu cloud-image keyring. Locally supplied or previously cached
+images are trusted as-is: verify them independently before use. Supply a local
+cloud image explicitly with `-CloudImagePath /absolute/path/to/image.img`.
 
-### 4. Create VM Without Auto-start
+The guest account defaults to `vmuser`, accepts `~/.ssh/id_ed25519.pub`, and
+has no password or sudo access by default. Set `-SshPublicKeyPath` to use
+another public key. `-PasswordlessSudo` explicitly grants that account
+passwordless administrative access. To use an interactive installer instead,
+pass `-UbuntuIsoPath /absolute/path/to/verified.iso`; the installer is not
+automated and `-MonitorBoot` applies only to cloud images.
 
-```bash
-pwsh ./create-ubuntu-vm.ps1 -UseCloudImage -DownloadIso
-```
+With `-AutoStart`, the script connects to the serial console; disconnect with
+Ctrl+]. `-MonitorBoot` first waits for a cloud-init completion message in
+`console.log`, which can contain sensitive guest output. A running libvirt VM
+alone does not prove that the guest booted successfully.
 
-Then manually start it:
-```bash
-virsh start ubuntu-server-vm
-virsh console ubuntu-server-vm
-```
+Remove a managed Ubuntu VM with
+`pwsh -File ./delete-ubuntu-vm.ps1 -VmName ubuntu-server-vm`. Deletion uses
+the same ownership checks and confirmation as the EFI VM.
 
-### 5. Create VM with Existing Cloud Image
+The default `passt` user-mode network forwards host `127.0.0.1:2222` to guest
+SSH: `ssh -p 2222 vmuser@127.0.0.1`. Set `-SshPort` to a free port for another
+VM. Pass `-NetworkName default` (with a configured and active libvirt network)
+to use a libvirt NAT network instead; no SSH port is forwarded in that mode.
+Manage network setup separately; no host network is created by the script.
 
-If you already have the cloud image downloaded:
+## Storage and management
 
-```bash
-pwsh ./create-ubuntu-vm.ps1 -UseCloudImage
-```
-
-The script will find and use the existing image.
-
-## Managing VMs
-
-### List all VMs
-```bash
-virsh list --all
-```
-
-### Start a VM
-```bash
-virsh start <vm-name>
-```
-
-### Connect to VM console
-```bash
-virsh console <vm-name>
-```
-Press `Ctrl+]` to exit the console.
-
-### Stop a VM
-```bash
-virsh shutdown <vm-name>
-```
-
-### Force stop a VM
-```bash
-virsh destroy <vm-name>
-```
-
-### Delete a VM
-```bash
-virsh undefine <vm-name> --nvram
-```
-
-### View VM information
-```bash
-virsh dominfo <vm-name>
-```
-
-### View VM configuration
-```bash
-virsh dumpxml <vm-name>
-```
-
-## Network Information
-
-The script automatically creates a WSL2-friendly NAT network:
-- **Network name:** `wsl2-vmnet`
-- **Bridge:** `virbr1`
-- **Subnet:** `192.168.100.0/24`
-- **Gateway:** `192.168.100.1`
-- **DHCP Range:** `192.168.100.2` - `192.168.100.254`
-
-VMs will automatically get IP addresses from this range and can access the internet through WSL2's NAT.
-
-## View Logs
-
-Each VM has its own log directory:
-```bash
-# View script logs
-cat /tmp/libvirt-ubuntu-vms/<vm-name>/script.log
-
-# View errors
-cat /tmp/libvirt-ubuntu-vms/<vm-name>/errors.log
-
-# View console output (if monitoring was enabled)
-cat /tmp/libvirt-ubuntu-vms/<vm-name>/console.log
-```
-
-## Example Workflow
-
-1. **Create and start a VM:**
-   ```bash
-   pwsh ./create-ubuntu-vm.ps1 -VmName test-vm -UseCloudImage -DownloadIso -AutoStart
-   ```
-
-2. **Connect to console:**
-   ```bash
-   virsh console test-vm
-   ```
-
-3. **Login:**
-   - Username: `ubuntu` (or your custom user)
-   - Password: `ubuntu` (or your custom password)
-
-4. **Check network:**
-   ```bash
-   # Inside the VM
-   ip addr show
-   ping 8.8.8.8
-   ```
-
-5. **Stop the VM:**
-   ```bash
-   virsh shutdown test-vm
-   ```
-
-6. **Delete the VM:**
-   ```bash
-   virsh destroy test-vm
-   virsh undefine test-vm --nvram
-   rm -rf /tmp/libvirt-ubuntu-vms/test-vm
-   ```
-
-## Troubleshooting
-
-### VM won't start
-```bash
-# Check VM state
-virsh dominfo <vm-name>
-
-# Check logs
-cat /tmp/libvirt-ubuntu-vms/<vm-name>/errors.log
-
-# Try manual start
-virsh start <vm-name>
-```
-
-### Network issues
-```bash
-# Check network status
-virsh net-list --all
-virsh net-info wsl2-vmnet
-
-# Check bridge
-ip addr show virbr1
-```
-
-### Console not working
-```bash
-# Try with force flag
-virsh console <vm-name> --force
-```
-
-## Script Parameters
-
-| Parameter | Description | Default |
-|-----------|-------------|---------|
-| `-VmName` | VM name | `ubuntu-server-vm` |
-| `-Memory` | Memory size | `2G` |
-| `-CpuCount` | Number of CPUs | `2` |
-| `-DiskSize` | Disk size | `20G` |
-| `-UbuntuVersion` | Ubuntu version | `24.04` |
-| `-CloudInitUser` | Cloud-init username | `ubuntu` |
-| `-CloudInitPassword` | Cloud-init password | `ubuntu` |
-| `-UseCloudImage` | Use Ubuntu Cloud Image | `false` |
-| `-DownloadIso` | Download ISO/Image | `false` |
-| `-AutoStart` | Auto-start VM | `false` |
-| `-MonitorBoot` | Monitor cloud-init | `false` |
-| `-BootTimeout` | Boot timeout (seconds) | `300` |
-| `-CloudInitTimeout` | Cloud-init timeout (seconds) | `600` |
-| `-Force` | Overwrite existing VM | `false` |
-
+The default storage roots are `~/.local/share/vm-console/efi` and
+`~/.local/share/vm-console/ubuntu`. Use `-StorageDir` and `-Uri` consistently
+for creation and management. VM directories are private to the creating user.
+For system libvirt, grant its QEMU user access to the chosen directory and its
+parents before starting the VM. Temporary or unowned directories are never
+adopted automatically. See [VIRSH_COMMANDS.md](VIRSH_COMMANDS.md).
