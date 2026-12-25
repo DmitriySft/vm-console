@@ -46,7 +46,7 @@ try {
         -machine "q35,accel=$accelerator" -cpu $cpu -m 2048 -smp 2 `
         -drive "if=pflash,format=raw,readonly=on,file=$code" `
         -drive "if=pflash,format=raw,file=$vars" `
-        -drive "if=virtio,format=qcow2,file=$VmDir/disk.qcow2" `
+        -drive "if=virtio,format=qcow2,discard=unmap,file=$VmDir/disk.qcow2" `
         -nic "user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:$SshPort-:22" `
         -nographic -no-reboot
     if ($LASTEXITCODE -ne 0) { throw "QEMU failed with exit code $LASTEXITCODE." }

@@ -2,7 +2,8 @@
 
 This builds an x86-64 Ubuntu 26.04 VM from Ubuntu packages, not a cloud image.
 The GPT disk contains exactly two partitions: a 1 GiB FAT32 EFI System Partition
-mounted at `/boot/efi`, and an ext4 root partition. The EFI fallback loader is
+mounted at `/boot/efi`, and an LVM physical volume. The latter contains a thin
+pool with an ext4 root logical volume. The EFI fallback loader is
 systemd-boot; it loads a unified kernel image (UKI) on the EFI partition.
 Dracut generates the initramfs and systemd-ukify builds a UKI with the kernel,
 initramfs, and kernel command line.
@@ -11,7 +12,8 @@ initramfs, and kernel command line.
 
 Ubuntu 26.04 and PowerShell 7. Install `debootstrap`,
 `qemu-system-x86`, `qemu-utils`, `ovmf`, `dosfstools`, `e2fsprogs`,
-`fdisk`, and `util-linux` using the host's package manager. Building needs
+`fdisk`, `util-linux`, `lvm2`, and `thin-provisioning-tools` using the host's
+package manager. Building needs
 sudo, loop devices, mount privileges, internet access and free disk space.
 The builder creates and formats only a new temporary image file; never provide
 an existing directory. The VM's final disk is a qcow2 image.
@@ -31,6 +33,16 @@ internet access and exposes SSH on host loopback only:
 ```bash
 ssh -p 2222 vm@127.0.0.1
 ```
+
+The unstriped thin pool uses 80% of the volume group, leaving the remainder
+free for expansion. Its root volume has the same virtual size as the pool.
+The default 128 KiB thin-pool chunk is a starting point for mixed SSD workloads,
+not a measured optimum. Set `-ThinPoolChunkKiB` to another multiple of 64
+between 64 and 1048576 to compare choices. Monitor pool data and metadata usage
+with `sudo lvs -a`; extend the pool before either fills. Snapshots and other
+thin volumes share this capacity. To build the previous non-LVM layout instead,
+pass `-RootLayout ext4`. The VM disk supports discard, allowing guest `fstrim`
+to release unused thin-pool and qcow2 blocks.
 
 Ubuntu's virtual kernel depends on a ZFS module package. The package is still
 downloaded and registered, but a persistent dpkg path filter excludes its ZFS
