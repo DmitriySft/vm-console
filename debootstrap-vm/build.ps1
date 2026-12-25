@@ -96,17 +96,33 @@ deb https://mirror.fsmg.org.nz/ubuntu resolute-security main universe
     Invoke-Tool mount @('-t', 'proc', 'proc', "$root/proc")
     Invoke-Tool mount @('--rbind', '/sys', "$root/sys")
     Invoke-Tool mount @('--make-rslave', "$root/sys")
+    if (Test-Path -LiteralPath "$root/sys/firmware/efi/efivars" -PathType Container) {
+        # Package hooks must not modify the host's firmware variables.
+        Invoke-Tool mount @('-t', 'tmpfs', '-o', 'ro,mode=000', 'tmpfs', "$root/sys/firmware/efi/efivars")
+    }
+    @("UUID=$rootUuid / ext4 defaults 0 1", "UUID=$efiUuid /boot/efi vfat umask=0077 0 2") |
+        Set-Content -LiteralPath "$root/etc/fstab"
+    $null = New-Item -ItemType Directory -Path "$root/etc/kernel" -Force
+    @('layout=uki', 'initrd_generator=dracut', 'uki_generator=ukify', 'BOOT_ROOT=/boot/efi') |
+        Set-Content -LiteralPath "$root/etc/kernel/install.conf"
+    'ubuntu' | Set-Content -LiteralPath "$root/etc/kernel/entry-token"
+    "root=UUID=$rootUuid rw console=tty0 console=ttyS0,115200" |
+        Set-Content -LiteralPath "$root/etc/kernel/cmdline"
+    'path-exclude=/usr/lib/modules/*/ubuntu/dkms/zfs/*' |
+        Set-Content -LiteralPath "$root/etc/dpkg/dpkg.cfg.d/99-exclude-zfs"
     # Prevent package installation from starting services on the host.
     "#!/bin/sh`nexit 101`n" | Set-Content -LiteralPath "$root/usr/sbin/policy-rc.d" -NoNewline
     Invoke-Tool chmod @('755', "$root/usr/sbin/policy-rc.d")
     Invoke-Tool chroot @($root, 'env', 'DEBIAN_FRONTEND=noninteractive', 'apt-get', 'update')
     Invoke-Tool chroot @($root, 'env', 'DEBIAN_FRONTEND=noninteractive', 'apt-get', 'install', '-y',
-        '--no-install-recommends', 'linux-image-virtual', 'initramfs-tools', 'systemd-sysv',
-        'systemd-resolved', 'systemd-boot-efi', 'openssh-server', 'sudo', 'ca-certificates')
+        '--no-install-recommends', 'dracut', 'binutils', 'systemd-sysv', 'systemd-resolved',
+        'systemd-boot', 'systemd-boot-efi', 'systemd-ukify', 'openssh-server', 'sudo', 'ca-certificates')
+    Invoke-Tool chroot @($root, 'bootctl', '--esp-path=/boot/efi', '--no-variables', 'install')
+    @('default ubuntu-*.efi', 'timeout 2') | Set-Content -LiteralPath "$root/boot/efi/loader/loader.conf"
+    Invoke-Tool chroot @($root, 'env', 'DEBIAN_FRONTEND=noninteractive', 'apt-get', 'install', '-y',
+        '--no-install-recommends', 'linux-image-virtual')
     Remove-Item -LiteralPath "$root/usr/sbin/policy-rc.d" -Force
 
-    @("UUID=$rootUuid / ext4 defaults 0 1", "UUID=$efiUuid /boot/efi vfat umask=0077 0 2") |
-        Set-Content -LiteralPath "$root/etc/fstab"
     'ubuntu-vm' | Set-Content -LiteralPath "$root/etc/hostname"
     @('127.0.0.1 localhost', '127.0.1.1 ubuntu-vm') | Set-Content -LiteralPath "$root/etc/hosts"
     $null = New-Item -ItemType Directory -Path "$root/etc/systemd/network" -Force
@@ -135,22 +151,13 @@ DHCP=yes
     Set-Content -LiteralPath "$root/etc/sudoers.d/vm" -Value 'vm ALL=(ALL) NOPASSWD:ALL'
     Invoke-Tool chmod @('440', "$root/etc/sudoers.d/vm")
 
-    foreach ($directory in @('EFI/BOOT', 'EFI/ubuntu', 'loader/entries')) {
-        $null = New-Item -ItemType Directory -Path "$root/boot/efi/$directory" -Force
-    }
-    Copy-Item -LiteralPath "$root/usr/lib/systemd/boot/efi/systemd-bootx64.efi" `
-        -Destination "$root/boot/efi/EFI/BOOT/BOOTX64.EFI"
-    @('default ubuntu.conf', 'timeout 2') | Set-Content -LiteralPath "$root/boot/efi/loader/loader.conf"
-    @('title Ubuntu 26.04', 'linux /EFI/ubuntu/vmlinuz', 'initrd /EFI/ubuntu/initrd.img',
-        "options root=UUID=$rootUuid rw console=tty0 console=ttyS0,115200") |
-        Set-Content -LiteralPath "$root/boot/efi/loader/entries/ubuntu.conf"
     $kernel = Get-ChildItem -LiteralPath "$root/boot" -Filter 'vmlinuz-*' -File |
-        Where-Object { Test-Path -LiteralPath "$root/boot/initrd.img-$($_.Name.Substring(8))" } |
         Sort-Object Name | Select-Object -Last 1
-    if (-not $kernel) { throw 'No installed kernel and initramfs found.' }
-    Copy-Item -LiteralPath $kernel.FullName -Destination "$root/boot/efi/EFI/ubuntu/vmlinuz"
-    Copy-Item -LiteralPath "$root/boot/initrd.img-$($kernel.Name.Substring(8))" `
-        -Destination "$root/boot/efi/EFI/ubuntu/initrd.img"
+    if (-not $kernel) { throw 'No installed kernel found.' }
+    $kernelVersion = $kernel.Name.Substring(8)
+    if (-not (Test-Path -LiteralPath "$root/boot/efi/EFI/Linux/ubuntu-$kernelVersion.efi" -PathType Leaf)) {
+        throw "The kernel installation did not generate a UKI for $kernelVersion."
+    }
     Invoke-Tool sync @()
     Invoke-Tool umount @('-R', '--', $root)
     Invoke-Tool losetup @('-d', $loop)
